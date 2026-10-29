@@ -25,10 +25,6 @@ fn build_flame(
 ) -> (Vec<(&'static str, u16)>, f32) {
     let tier_weights: Vec<Item<f32>> = vec![
         Item {
-            n: "abyss",
-            v: vec![0.0, 0.0, 0.0, 0.0, 0.63, 0.34, 0.03, 0.0, 0.0],
-        },
-        Item {
             n: "totem",
             v: vec![0.0, 0.0, 0.558, 0.325, 0.065, 0.032, 0.02, 0.0, 0.0],
         },
@@ -45,24 +41,12 @@ fn build_flame(
             v: vec![0.0, 0.0, 0.0, 0.29, 0.45, 0.25, 0.01, 0.0, 0.0],
         },
         Item {
-            n: "regcraft",
-            v: vec![0.0, 0.0, 0.5, 0.4, 0.1, 0.0, 0.0, 0.0, 0.0],
+            n: "bflame",
+            v: vec![0.0, 0.0, 0.0, 0.29, 0.45, 0.25, 0.01, 0.0, 0.0],
         },
         Item {
-            n: "mastercraft",
-            v: vec![0.0, 0.0, 0.15, 0.3, 0.4, 0.14, 0.01, 0.0, 0.0],
-        },
-        Item {
-            n: "meistercraft",
-            v: vec![0.0, 0.0, 0.0, 0.19, 0.5, 0.3, 0.01, 0.0, 0.0],
-        },
-        Item {
-            n: "masterfuse",
-            v: vec![0.0, 0.0, 0.25, 0.35, 0.3, 0.1, 0.0, 0.0, 0.0],
-        },
-        Item {
-            n: "meisterfuse",
-            v: vec![0.0, 0.0, 0.0, 0.4, 0.45, 0.14, 0.01, 0.0, 0.0],
+            n: "abyss",
+            v: vec![0.0, 0.0, 0.0, 0.0, 0.63, 0.34, 0.03, 0.0, 0.0],
         },
     ]
     .into_iter()
@@ -260,21 +244,21 @@ fn main() {
             -l --level <LEVEL> "Equip level [options: 100-109, 110-119, 120-129, 130-139, 140-149, 150-159, 160-169, 170-179, 180-189, 190-199, 200-249, 250+]"
         )
         .value_parser(value_parser!(String))
-        .default_value("140-149"),
+        .default_value("250+"),
     )
     .arg(
         arg!(
             -k --keep <THRESHOLD> "Minimum flamescore target"
         )
         .value_parser(value_parser!(f32))
-        .default_value("100"),
+        .default_value("170"),
     )
     .arg(
         arg!(
             -f --flametype <FLAMETYPE> "Type of flame used [options: abyss, totem, drop, pflame, eflame, regcraft, mastercraft, meistercraft, masterfuse, meisterfuse]"
         )
         .value_parser(value_parser!(String))
-        .default_value("pflame"),
+        .default_value("bflame"),
     )
     .arg(
         arg!(
@@ -323,8 +307,8 @@ fn main() {
         }
     }
 
-    let mut chance: i32 = 0;
-    if let Some(budget) = matches.get_one::<i32>("chance") {
+    let mut chance: u64 = 0;
+    if let Some(budget) = matches.get_one::<u64>("chance") {
         chance = *budget;
     }
 
@@ -709,45 +693,71 @@ fn main() {
         "Average flames: {}",
         (average_flames.ceil() as u32).separate_with_commas()
     );
-    if flametype == "pflame" {
-        if average_flames.ceil() * 0.00912 >= 1000.0 {
+    if flametype == "bflame" {
+        if average_flames.ceil() * 0.003 >= 1000.0 {
             println!(
                 "Average cost: {:.5}T",
-                (average_flames.ceil() * 0.00000912).separate_with_commas()
+                (average_flames.ceil() * 0.000003).separate_with_commas()
             );
         } else {
             println!(
                 "Average cost: {:.5}b",
-                (average_flames.ceil() * 0.00912).separate_with_commas()
+                (average_flames.ceil() * 0.003).separate_with_commas()
             );
         }
     }
     println!("\n");
     if chance > 0 {
-        let odds: f32 = 1.0 - ((1.0 - *count.lock().unwrap() as f32 / *trials as f32).powi(chance));
+        let odds: f32 =
+            1.0 - ((1.0 - *count.lock().unwrap() as f32 / *trials as f32).powi(chance as i32));
         println!(
             "Chance of getting within {} flames: {:.3}% \n",
             &chance,
             odds * 100.0
         );
     }
-
     if top > 1 {
-        println!("Top {} flames:", top);
-        let mut number = 1;
-        for flame in flame_collection.lock().unwrap().clone().iter() {
-            println!("#{}: {:?} with score: {:.2} \n", number, flame.0, flame.1);
-            number += 1;
+        println!("\nTop {} flames:", top);
+        for (i, flame) in (&flame_collection)
+            .lock()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .take(top)
+        {
+            let bonuses: Vec<String> = flame
+                .0
+                .iter()
+                .filter(|e| e.1 > 0)
+                .map(|n| format!("{}={}", n.0.to_uppercase(), n.1))
+                .collect();
+
+            println!(
+                "  {}. {} (score: {:.2})",
+                i + 1,
+                bonuses.join(", "),
+                flame.1
+            );
         }
     } else {
-        for flame in flame_collection.lock().unwrap().clone().iter() {
-            println!("Best flame:");
-            for el in flame.0.iter() {
-                if el.1 > 0 {
-                    println!("{:?}, {:?}", el.0, el.1);
-                }
-            }
-            println!("\nscore: {:.2} \n", flame.1);
+        for flame in (&flame_collection).lock().unwrap().clone().iter() {
+            let bonuses: Vec<(String, u16)> = flame
+                .0
+                .iter()
+                .filter(|e| e.1 > 0)
+                .map(|n| (n.0.to_uppercase(), n.1))
+                .collect();
+
+            println!(
+                "\nFlame: {}",
+                bonuses
+                    .iter()
+                    .map(|(s, v)| format!("{}={}", s, v))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+
+            println!("Score: {:.2}\n", flame.1);
         }
     }
     let elapsed = now.elapsed();
