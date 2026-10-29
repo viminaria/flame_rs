@@ -1,11 +1,10 @@
 use clap::{arg, command, value_parser, Arg, ArgAction};
 use config::{Config, File, FileFormat};
-use indicatif::ProgressBar;
+
 use rand::seq::SliceRandom;
 use random_choice::random_choice;
 use rayon::prelude::*;
-use std::{cmp::Ordering, env, io, path::PathBuf, sync::Mutex, time::Instant};
-use thousands::Separable;
+use std::{cmp::Ordering, env, io, path::PathBuf, time::Instant};
 
 #[derive(Clone)]
 struct Item<T> {
@@ -13,6 +12,36 @@ struct Item<T> {
     v: Vec<T>,
 }
 
+fn comma(n: u64) -> String {
+    let s = n.to_string();
+    let len = s.len();
+    if len <= 3 {
+        return s;
+    }
+    let mut out = String::with_capacity(len + len / 3);
+    for (i, c) in s.chars().rev().enumerate() {
+        if i > 0 && i % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out.chars().rev().collect()
+}
+
+fn comma_f(n: f32, decimals: usize) -> String {
+    let s = format!("{:.decimals$}", n);
+    if let Some(dot) = s.find('.') {
+        let int_part = &s[..dot];
+        let dec_part = &s[dot..];
+        format!(
+            "{}{}",
+            comma(int_part.parse::<u64>().unwrap_or(0)),
+            dec_part
+        )
+    } else {
+        comma(s.parse().unwrap_or(0))
+    }
+}
 fn build_flame(
     stat: &str,
     option_table: Vec<Item<Item<u16>>>,
@@ -319,9 +348,6 @@ fn main() {
 
     let now = Instant::now();
 
-    let flame_collection: Mutex<Vec<(Vec<(&str, u16)>, f32)>> = Mutex::new(Vec::new());
-    let count = Mutex::new(0);
-
     let flat_options: Vec<Item<u16>> = vec![
         Item {
             n: "100-109",
@@ -613,30 +639,42 @@ fn main() {
         },
     ];
 
-    let bar = ProgressBar::new(*trials);
+    let batch_size = 50_000usize;
+    let mut qual_count: u64 = 0;
+    let mut flame_collection: Vec<(Vec<(&'static str, u16)>, f32)> = Vec::new();
+    let mut last_pct: u8 = 0;
 
-    (0..*trials).into_par_iter().for_each(|_| {
-        bar.inc(1);
-        let flame = build_flame(
-            &stat,
-            option_table.clone(),
-            flametype,
-            noboss,
-            allstat,
-            substat,
-            att,
-            hpmp,
-        );
+    for chunk_start in (0..*trials as usize).step_by(batch_size) {
+        let end = (chunk_start + batch_size).min(*trials as usize);
+        let batch_results: Vec<_> = (chunk_start..end)
+            .into_par_iter()
+            .map(|_| {
+                build_flame(
+                    &stat,
+                    option_table.clone(),
+                    flametype,
+                    noboss,
+                    allstat,
+                    substat,
+                    att,
+                    hpmp,
+                )
+            })
+            .filter(|f| f.1 >= *keep)
+            .collect();
 
-        if flame.1 >= *keep {
-            *count.lock().unwrap() += 1;
+        qual_count += batch_results.len() as u64;
+        flame_collection.extend(batch_results);
+
+        let pct = (end as f64 / *trials as f64 * 100.0).round() as u8;
+        if pct != last_pct {
+            eprint!("\rProgress: {}%", pct);
+            last_pct = pct;
         }
 
-        if flame_collection.lock().unwrap().len() < top {
-            flame_collection.lock().unwrap().push(flame.clone());
-            flame_collection.lock().unwrap().sort_by(
-                |a: &(Vec<(&str, u16)>, f32), b: &(Vec<(&str, u16)>, f32)| {
-                    // reverse sort collection by score
+        if flame_collection.len() > top {
+            flame_collection.sort_by(
+                |a: &(Vec<(&'static str, u16)>, f32), b: &(Vec<(&'static str, u16)>, f32)| {
                     if a.1 < b.1 {
                         Ordering::Greater
                     } else if a.1 == b.1 {
@@ -646,35 +684,21 @@ fn main() {
                     }
                 },
             );
-        } else if flame.1 > flame_collection.lock().unwrap()[top - 1].1 {
-            flame_collection.lock().unwrap().push(flame.clone());
-            flame_collection.lock().unwrap().sort_by(
-                |a: &(Vec<(&str, u16)>, f32), b: &(Vec<(&str, u16)>, f32)| {
-                    // reverse sort collection by score
-                    if a.1 < b.1 {
-                        Ordering::Greater
-                    } else if a.1 == b.1 {
-                        Ordering::Equal
-                    } else {
-                        Ordering::Less
-                    }
-                },
-            );
-            flame_collection.lock().unwrap().truncate(top);
+            flame_collection.truncate(top);
         }
-    });
-
-    bar.finish();
-
-    let mut average_flames: f32 = 0.0;
-
-    if *count.lock().unwrap() > 0 {
-        average_flames = *trials as f32 / *count.lock().unwrap() as f32;
     }
+    eprintln!("\rProgress: 100%\r\x1b[K");
+    flame_collection.truncate(top);
+
+    let average_flames = if qual_count > 0 {
+        *trials as f32 / qual_count as f32
+    } else {
+        0.0
+    };
 
     println!(
         "Settings - Trials: {}, Flametype: {}, Stat: {}, Level: {} \n",
-        trials.separate_with_commas(),
+        comma(*trials),
         flametype,
         stat,
         level
@@ -686,30 +710,26 @@ fn main() {
     println!(
         "Flames over {} flamescore: {}/{} \n",
         *keep,
-        count.lock().unwrap().clone().separate_with_commas(),
-        trials.separate_with_commas()
+        comma(qual_count),
+        comma(*trials)
     );
-    println!(
-        "Average flames: {}",
-        (average_flames.ceil() as u32).separate_with_commas()
-    );
+    println!("Average flames: {}", comma(average_flames.ceil() as u64));
     if flametype == "bflame" {
         if average_flames.ceil() * 0.003 >= 1000.0 {
             println!(
                 "Average cost: {:.5}T",
-                (average_flames.ceil() * 0.000003).separate_with_commas()
+                comma_f(average_flames.ceil() * 0.000003, 5)
             );
         } else {
             println!(
                 "Average cost: {:.5}b",
-                (average_flames.ceil() * 0.003).separate_with_commas()
+                comma_f(average_flames.ceil() * 0.003, 5)
             );
         }
     }
     println!("\n");
     if chance > 0 {
-        let odds: f32 =
-            1.0 - ((1.0 - *count.lock().unwrap() as f32 / *trials as f32).powi(chance as i32));
+        let odds: f32 = 1.0 - ((1.0 - qual_count as f32 / *trials as f32).powi(chance as i32));
         println!(
             "Chance of getting within {} flames: {:.3}% \n",
             &chance,
@@ -718,13 +738,7 @@ fn main() {
     }
     if top > 1 {
         println!("\nTop {} flames:", top);
-        for (i, flame) in (&flame_collection)
-            .lock()
-            .unwrap()
-            .iter()
-            .enumerate()
-            .take(top)
-        {
+        for (i, flame) in flame_collection.iter().enumerate().take(top) {
             let bonuses: Vec<String> = flame
                 .0
                 .iter()
@@ -740,7 +754,7 @@ fn main() {
             );
         }
     } else {
-        for flame in (&flame_collection).lock().unwrap().clone().iter() {
+        for flame in flame_collection.iter() {
             let bonuses: Vec<(String, u16)> = flame
                 .0
                 .iter()
