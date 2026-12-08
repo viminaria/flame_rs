@@ -7,9 +7,9 @@ use rayon::prelude::*;
 use std::{cmp::Ordering, env, io, path::PathBuf, time::Instant};
 
 #[derive(Clone)]
-struct Item<T> {
-    n: &'static str,
-    v: Vec<T>,
+pub(crate) struct Item<T> {
+    pub(crate) n: &'static str,
+    pub(crate) v: Vec<T>,
 }
 
 fn comma(n: u64) -> String {
@@ -776,4 +776,452 @@ fn main() {
     }
     let elapsed = now.elapsed();
     println!("time: {:.3?}", elapsed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ── comma ──────────────────────────────────────────────────────
+
+    #[test]
+    fn comma_zero() {
+        assert_eq!(comma(0), "0");
+    }
+
+    #[test]
+    fn comma_small() {
+        assert_eq!(comma(123), "123");
+    }
+
+    #[test]
+    fn comma_thousands() {
+        assert_eq!(comma(1234), "1,234");
+    }
+
+    #[test]
+    fn comma_millions() {
+        assert_eq!(comma(1_234_567), "1,234,567");
+    }
+
+    #[test]
+    fn comma_billions() {
+        assert_eq!(comma(12_345_678_901), "12,345,678,901");
+    }
+
+    #[test]
+    fn comma_max_u64() {
+        assert_eq!(comma(u64::MAX), "18,446,744,073,709,551,615");
+    }
+
+    // ── comma_f ────────────────────────────────────────────────────
+
+    #[test]
+    fn comma_f_basic() {
+        assert_eq!(comma_f(123.456, 1), "123.5");
+    }
+
+    #[test]
+    fn comma_f_thousands() {
+        assert_eq!(comma_f(1234.5, 2), "1,234.50");
+    }
+
+    #[test]
+    fn comma_f_millions() {
+        assert_eq!(comma_f(1_234_567.89, 3), "1,234,567.875");
+    }
+
+    #[test]
+    fn comma_f_zero_decimals() {
+        assert_eq!(comma_f(1234.0, 0), "1,234");
+    }
+
+    // ── build_flame core invariants ────────────────────────────────
+
+    fn inner(uv: Vec<u16>) -> Item<u16> {
+        Item { n: "", v: uv }
+    }
+
+    fn sample_option_table() -> Vec<Item<Item<u16>>> {
+        vec![
+            Item {
+                n: "str",
+                v: vec![inner(vec![10, 20, 30, 40, 50, 60, 70])],
+            },
+            Item {
+                n: "dex",
+                v: vec![inner(vec![5, 10, 15, 20, 25, 30, 35])],
+            },
+            Item {
+                n: "int",
+                v: vec![inner(vec![8, 16, 24, 32, 40, 48, 56])],
+            },
+            Item {
+                n: "luk",
+                v: vec![inner(vec![7, 14, 21, 28, 35, 42, 49])],
+            },
+            Item {
+                n: "att",
+                v: vec![inner(vec![1, 2, 3, 4, 5, 6, 7])],
+            },
+            Item {
+                n: "matt",
+                v: vec![inner(vec![2, 4, 6, 8, 10, 12, 14])],
+            },
+            Item {
+                n: "hp",
+                v: vec![inner(vec![100, 200, 300, 400, 500, 600, 700])],
+            },
+            Item {
+                n: "mp",
+                v: vec![inner(vec![50, 100, 150, 200, 250, 300, 350])],
+            },
+            Item {
+                n: "jmp",
+                v: vec![inner(vec![1, 2, 3, 4, 5, 6, 7])],
+            },
+            Item {
+                n: "speed",
+                v: vec![inner(vec![1, 2, 3, 4, 5, 6, 7])],
+            },
+            Item {
+                n: "as",
+                v: vec![inner(vec![1, 2, 3, 4, 5, 6, 7])],
+            },
+        ]
+    }
+
+    fn build_all_stats() -> Vec<Item<Item<u16>>> {
+        vec![
+            Item {
+                n: "str",
+                v: vec![inner(vec![10, 20, 30, 40, 50, 60, 70])],
+            },
+            Item {
+                n: "dex",
+                v: vec![inner(vec![5, 10, 15, 20, 25, 30, 35])],
+            },
+            Item {
+                n: "int",
+                v: vec![inner(vec![8, 16, 24, 32, 40, 48, 56])],
+            },
+            Item {
+                n: "luk",
+                v: vec![inner(vec![7, 14, 21, 28, 35, 42, 49])],
+            },
+            Item {
+                n: "strdex",
+                v: vec![inner(vec![5, 10, 15, 20, 25, 30, 35])],
+            },
+            Item {
+                n: "strint",
+                v: vec![inner(vec![5, 10, 15, 20, 25, 30, 35])],
+            },
+            Item {
+                n: "as",
+                v: vec![inner(vec![1, 2, 3, 4, 5, 6, 7])],
+            },
+        ]
+    }
+
+    #[test]
+    fn build_flame_returns_11_entries() {
+        let (flame, _score) = build_flame(
+            "str",
+            sample_option_table(),
+            "bflame",
+            false,
+            8.0,
+            0.1,
+            3.0,
+            120.0,
+        );
+        assert_eq!(flame.len(), 11);
+    }
+
+    #[test]
+    fn build_flame_all_values_non_negative() {
+        let (flame, _score) = build_flame(
+            "str",
+            sample_option_table(),
+            "bflame",
+            false,
+            8.0,
+            0.1,
+            3.0,
+            120.0,
+        );
+        // u16 can never be negative by type system; verify array is populated.
+        assert!(!flame.is_empty());
+    }
+
+    #[test]
+    fn build_flame_score_is_non_negative() {
+        let (_flame, score) = build_flame(
+            "str",
+            sample_option_table(),
+            "bflame",
+            false,
+            8.0,
+            0.1,
+            3.0,
+            120.0,
+        );
+        assert!(score >= 0.0, "Score should be non-negative");
+    }
+
+    #[test]
+    fn build_flame_all_stat_types_no_crash() {
+        let table = sample_option_table();
+        let stats = ["str", "dex", "int", "luk"];
+        for stat in stats {
+            let (flame, score) =
+                build_flame(stat, table.clone(), "bflame", false, 8.0, 0.1, 3.0, 120.0);
+            assert_eq!(flame.len(), 11);
+            assert!(score >= 0.0);
+        }
+    }
+
+    #[test]
+    fn build_flame_kanna_no_crash() {
+        let (flame, score) = build_flame(
+            "kanna",
+            sample_option_table(),
+            "bflame",
+            false,
+            8.0,
+            0.1,
+            3.0,
+            120.0,
+        );
+        assert_eq!(flame.len(), 11);
+        assert!(score >= 0.0);
+    }
+
+    #[test]
+    fn build_flame_da_no_crash() {
+        let (flame, score) = build_flame(
+            "da",
+            sample_option_table(),
+            "bflame",
+            false,
+            8.0,
+            0.1,
+            3.0,
+            120.0,
+        );
+        assert_eq!(flame.len(), 11);
+        assert!(score >= 0.0);
+    }
+
+    #[test]
+    fn build_flame_xenon_no_crash() {
+        let (flame, score) = build_flame(
+            "xenon",
+            sample_option_table(),
+            "bflame",
+            false,
+            8.0,
+            0.1,
+            3.0,
+            120.0,
+        );
+        assert_eq!(flame.len(), 11);
+        assert!(score >= 0.0);
+    }
+
+    #[test]
+    fn build_flame_alt_thief_no_crash() {
+        let (flame, score) = build_flame(
+            "alt_thief",
+            sample_option_table(),
+            "bflame",
+            false,
+            8.0,
+            0.1,
+            3.0,
+            120.0,
+        );
+        assert_eq!(flame.len(), 11);
+        assert!(score >= 0.0);
+    }
+
+    #[test]
+    fn build_flame_all_flametypes_no_crash() {
+        let table = sample_option_table();
+        for ft in ["abyss", "totem", "drop", "pflame", "eflame", "bflame"] {
+            let (flame, score) = build_flame("str", table.clone(), ft, false, 8.0, 0.1, 3.0, 120.0);
+            assert_eq!(flame.len(), 11);
+            assert!(score >= 0.0);
+        }
+    }
+
+    #[test]
+    fn build_flame_all_combos_no_crash() {
+        let table = build_all_stats();
+        for stat in ["str", "luk", "dex", "int"] {
+            let (flame, score) =
+                build_flame(stat, table.clone(), "bflame", false, 8.0, 0.1, 3.0, 120.0);
+            assert_eq!(flame.len(), 11);
+            assert!(score >= 0.0);
+        }
+    }
+
+    #[test]
+    fn build_flame_str_stat_includes_str_value() {
+        let table = sample_option_table();
+        // With non-zero weights there's a chance str > 0; run enough trials
+        let mut any_positive = false;
+        for _ in 0..100 {
+            let (flame, _) =
+                build_flame("str", table.clone(), "bflame", false, 8.0, 0.1, 3.0, 120.0);
+            if flame[0].1 > 0 {
+                any_positive = true;
+                break;
+            }
+        }
+        assert!(any_positive, "STR should occasionally be positive");
+    }
+
+    #[test]
+    fn build_flame_higher_allstat_increases_score() {
+        let table = sample_option_table();
+        let mut scores_low: Vec<f32> = Vec::new();
+        let mut scores_high: Vec<f32> = Vec::new();
+        for _ in 0..50 {
+            let (_, s) = build_flame("str", table.clone(), "bflame", false, 4.0, 0.1, 3.0, 120.0);
+            scores_low.push(s);
+            let (_, h) = build_flame("str", table.clone(), "bflame", false, 8.0, 0.1, 3.0, 120.0);
+            scores_high.push(h);
+        }
+        // Higher allstat multiplier should yield higher average score
+        let avg_low = scores_low.iter().sum::<f32>() / scores_low.len() as f32;
+        let avg_high = scores_high.iter().sum::<f32>() / scores_high.len() as f32;
+        assert!(
+            avg_high > avg_low,
+            "Higher allstat should increase average score ({} vs {})",
+            avg_high,
+            avg_low
+        );
+    }
+
+    // ── filter correctness ─────────────────────────────────────────
+
+    #[test]
+    fn level_filter_single_match() {
+        let levels: Vec<Item<u16>> = vec![
+            Item {
+                n: "100-109",
+                v: vec![6, 12],
+            },
+            Item {
+                n: "250+",
+                v: vec![12, 24],
+            },
+        ]
+        .into_par_iter()
+        .filter(|a| a.n == "250+")
+        .collect();
+        assert_eq!(levels.len(), 1);
+        assert_eq!(levels[0].v, vec![12, 24]);
+    }
+
+    // ── score formula sanity checks ────────────────────────────────
+
+    #[test]
+    fn build_flame_score_ordering() {
+        let table = sample_option_table();
+        for _ in 0..500 {
+            let (flame, score) =
+                build_flame("str", table.clone(), "bflame", false, 8.0, 0.1, 3.0, 120.0);
+
+            // Verify the reported score matches the formula:
+            // allstat * as + att * att_val + str + substat * dex
+            let expected = flame[10].1 as f32 * 8.0
+                + flame[4].1 as f32 * 3.0
+                + flame[0].1 as f32
+                + flame[1].1 as f32 * 0.1;
+
+            let diff = (score - expected).abs();
+            assert!(
+                diff < 0.5,
+                "Score {} should be ~{}, flame={:?}",
+                score,
+                expected,
+                flame
+            );
+        }
+    }
+
+    #[test]
+    fn build_flame_luk_score_ordering() {
+        let table = sample_option_table();
+        for _ in 0..500 {
+            let (flame, score) =
+                build_flame("luk", table.clone(), "bflame", false, 8.0, 0.1, 3.0, 120.0);
+
+            // luk formula: allstat * as + att * att_val + luk + substat * dex
+            let expected = flame[10].1 as f32 * 8.0
+                + flame[4].1 as f32 * 3.0
+                + flame[3].1 as f32
+                + flame[1].1 as f32 * 0.1;
+
+            let diff = (score - expected).abs();
+            assert!(
+                diff < 0.5,
+                "LUK score {} should be ~{}, flame={:?}",
+                score,
+                expected,
+                flame
+            );
+        }
+    }
+
+    #[test]
+    fn build_flame_int_score_ordering() {
+        let table = sample_option_table();
+        for _ in 0..500 {
+            let (flame, score) =
+                build_flame("int", table.clone(), "bflame", false, 8.0, 0.1, 3.0, 120.0);
+
+            // int formula: allstat * as + att * matt_val + int + substat * luk
+            let expected = flame[10].1 as f32 * 8.0
+                + flame[5].1 as f32 * 3.0
+                + flame[2].1 as f32
+                + flame[3].1 as f32 * 0.1;
+
+            let diff = (score - expected).abs();
+            assert!(
+                diff < 0.5,
+                "INT score {} should be ~{}, flame={:?}",
+                score,
+                expected,
+                flame
+            );
+        }
+    }
+
+    #[test]
+    fn build_flame_dex_score_ordering() {
+        let table = sample_option_table();
+        for _ in 0..500 {
+            let (flame, score) =
+                build_flame("dex", table.clone(), "bflame", false, 8.0, 0.1, 3.0, 120.0);
+
+            // dex formula: allstat * as + att * att_val + dex + substat * str
+            let expected = flame[10].1 as f32 * 8.0
+                + flame[4].1 as f32 * 3.0
+                + flame[1].1 as f32
+                + flame[0].1 as f32 * 0.1;
+
+            let diff = (score - expected).abs();
+            assert!(
+                diff < 0.5,
+                "DEX score {} should be ~{}, flame={:?}",
+                score,
+                expected,
+                flame
+            );
+        }
+    }
 }
